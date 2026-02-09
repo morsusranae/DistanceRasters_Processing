@@ -1,0 +1,92 @@
+---
+title: "DistanceRaster"
+author: "Louis Jochems"
+date: "2026-02-09"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+
+```{r packages}
+options("sp_evolution_status" = 2)
+library(sp)
+library(sf)
+library(terra)
+
+library(sdm)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(basemaps)
+library(leaflet)
+library(ggmap)
+#library(maptools)
+library(lubridate)
+#library(ggsn)
+library(viridis)
+library(readr)
+library(FNN)
+```
+
+```{r loading data}
+setwd("path/to/files")
+
+#EFB observations for training St Marys SDMs
+sdm_data <- read.csv("StMarys_EFBPoints.csv")
+
+#generated elsewhere, explained below 
+study_area <- rast("StudyAreaNEW_UTM.tif")
+
+#create UTM coords from decimal degree coords
+#will use UTMs to calculate distance in meters to EFB (or boat launch)
+coords_utm <- sdm_data[,5:6] %>% 
+  st_as_sf(coords= c("GPS_Lon","GPS_Lat"), crs = 4326) %>% #gps coords 
+  st_transform(crs = 32617) %>% #CRS for UTM zone 17
+  st_coordinates() %>% 
+  as.data.frame()
+
+#append to og df 
+sdm_data$Lon_UTM <- coords_utm$X
+sdm_data$Lat_UTM <- coords_utm$Y
+
+#filter to EFB presence-only points & create simple feature collection 
+sm_efb <- sdm_data %>% 
+  filter(hyd_bin == 1) %>%  #efb binary 
+  st_as_sf(coords = c("Lon_UTM", "Lat_UTM"), crs = 32617) 
+
+```
+
+``` {r create distance NearPop or Boatlaunch raster}
+study_area 
+#check dimensions of SA raster
+
+#NOTE FOR CK: this St Marys study area was a combo of the GL coastal wetland polys
+# merged with extent of NOAA digital coast footprints
+# I believe I create this raster in Arc 
+# TO DO: create a similar raster study area for all GLCW polys in Michigan 
+
+r <- rast(ncol = 6742, nrow = 4527, res = 10, #set pixel resolution
+          crs = crs(study_area), #UTM zone 17 
+          xmin = 204440.2, xmax = 344590.3, 
+          ymin = 5072842, ymax = 5166947) 
+
+#use known EFB pops simple feature collection
+#create raster of efb occurrences using 'blank' raster
+efb_rast <- rasterize(sm_efb, r) 
+
+#calculate distance raster based on rasterized layer of EFB points 
+dist_rast <- terra::distance(efb_rast)
+
+plot(dist_rast)
+points(sm_efb, add = TRUE)
+#looks good 
+
+#save & repeat for boat launch points 
+writeRaster(dist_rast, filename = "Distance_NearPop_FINALStudyArea10m.tif", 
+            overwrite = TRUE)
+
+```
+
